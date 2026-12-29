@@ -4,7 +4,7 @@ import { trace } from "./tracer.js";
 import { loadLevelFile, loadLevels, parOf, type LoadedLevel } from "./levels.js";
 import { Session } from "./session.js";
 import { solve } from "./solver.js";
-import { loadProgress, progressPath, saveProgress, setAsideUnreadableSave, type Progress } from "./storage.js";
+import { loadProgress, progressPath, saveProgress, setAsideUnreadableSave, takeOverSave, type Progress } from "./storage.js";
 import { detectColor, makeTheme } from "./theme.js";
 import { runUi, type TerminalInput, type TerminalOutput } from "./ui.js";
 
@@ -21,8 +21,9 @@ Options:
   -h, --help        show this help
   -v, --version     show the version
 
-Progress is saved to $MIRROR_MAZE_SAVE, or $XDG_DATA_HOME/mirror-maze/progress.json,
-or ~/.local/share/mirror-maze/progress.json. NO_COLOR turns colours off.
+Progress is saved in $XDG_STATE_HOME/mirror-maze, or ~/.local/state/mirror-maze
+(Windows: %LOCALAPPDATA%\\mirror-maze), or in the file $MIRROR_MAZE_SAVE names.
+NO_COLOR=1 turns colors off.
 `;
 
 export interface Io {
@@ -161,6 +162,7 @@ export async function main(argv: readonly string[], io: Io): Promise<number> {
 
     const levels = args.file === undefined ? (io.levels ?? loadLevels)() : [loadLevelFile(args.file)];
     const savePath = progressPath(io.env);
+    takeOverSave(io.env, savePath);
     const progress = loadProgress(savePath);
 
     if (args.list) return io.stdout.write(`${listLevels(levels, progress)}\n`), 0;

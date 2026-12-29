@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -10,11 +10,29 @@ export interface Progress {
 
 export const emptyProgress = (): Progress => ({ version: 1, solved: {} });
 
-/** `$MIRROR_MAZE_SAVE`, else `$XDG_DATA_HOME/mirror-maze/progress.json`, else `~/.local/share/...`. */
-export function progressPath(env: Record<string, string | undefined>, home: string = homedir()): string {
+type Env = Record<string, string | undefined>;
+
+/**
+ * `$MIRROR_MAZE_SAVE`, else `mirror-maze/progress.json` in the state folder: `$XDG_STATE_HOME`,
+ * `%LOCALAPPDATA%` on Windows, or `~/.local/state`.
+ */
+export function progressPath(env: Env, home: string = homedir()): string {
   if (env.MIRROR_MAZE_SAVE) return env.MIRROR_MAZE_SAVE;
-  const base = env.XDG_DATA_HOME ? env.XDG_DATA_HOME : join(home, ".local", "share");
+  const base = env.XDG_STATE_HOME || env.LOCALAPPDATA || join(home, ".local", "state");
   return join(base, "mirror-maze", "progress.json");
+}
+
+/** Copies the progress of upstream's edition, which keeps it in the data folder, on the first start. */
+export function takeOverSave(env: Env, path: string, home: string = homedir()): void {
+  if (env.MIRROR_MAZE_SAVE || existsSync(path)) return;
+  const old = join(env.XDG_DATA_HOME || join(home, ".local", "share"), "mirror-maze", "progress.json");
+  if (!existsSync(old)) return;
+  try {
+    mkdirSync(dirname(path), { recursive: true });
+    copyFileSync(old, path);
+  } catch {
+    // Then this edition starts afresh; the old file is untouched.
+  }
 }
 
 /** Reads saved progress. A missing or damaged file just means a fresh start. */

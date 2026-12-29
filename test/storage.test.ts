@@ -3,14 +3,29 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { emptyProgress, loadProgress, progressPath, recordSolved, saveProgress, setAsideUnreadableSave } from "../src/storage.js";
+import { emptyProgress, loadProgress, progressPath, recordSolved, saveProgress, setAsideUnreadableSave, takeOverSave } from "../src/storage.js";
 
 const tmp = (): string => mkdtempSync(join(tmpdir(), "mirror-maze-"));
 
-test("progressPath prefers MIRROR_MAZE_SAVE, then XDG_DATA_HOME, then ~/.local/share", () => {
-  assert.equal(progressPath({ MIRROR_MAZE_SAVE: "/x/save.json" }, "/home/u"), "/x/save.json");
-  assert.equal(progressPath({ XDG_DATA_HOME: "/data" }, "/home/u"), "/data/mirror-maze/progress.json");
-  assert.equal(progressPath({}, "/home/u"), "/home/u/.local/share/mirror-maze/progress.json");
+test("progressPath prefers MIRROR_MAZE_SAVE, then the state folder of the system", () => {
+  assert.equal(progressPath({ MIRROR_MAZE_SAVE: "/x/save.json", XDG_STATE_HOME: "/state" }, "/home/u"), "/x/save.json");
+  assert.equal(progressPath({ XDG_STATE_HOME: "/state", LOCALAPPDATA: "/local" }, "/home/u"), "/state/mirror-maze/progress.json");
+  assert.equal(progressPath({ LOCALAPPDATA: "/local" }, "/home/u"), "/local/mirror-maze/progress.json");
+  assert.equal(progressPath({}, "/home/u"), "/home/u/.local/state/mirror-maze/progress.json");
+});
+
+test("progress from the data folder is copied once", () => {
+  const home = tmp();
+  const old = join(home, ".local", "share", "mirror-maze", "progress.json");
+  const path = progressPath({}, home);
+  takeOverSave({}, path, home);
+  assert.deepEqual(readdirSync(home), [], "nothing to take over");
+  saveProgress(old, recordSolved(emptyProgress(), "a", 2));
+  takeOverSave({}, path, home);
+  assert.deepEqual(loadProgress(path).solved, { a: { mirrors: 2 } });
+  saveProgress(old, recordSolved(emptyProgress(), "a", 1));
+  takeOverSave({}, path, home);
+  assert.deepEqual(loadProgress(path).solved, { a: { mirrors: 2 } }, "only once");
 });
 
 test("saved progress round-trips and parent folders are created", () => {
