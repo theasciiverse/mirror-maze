@@ -1,5 +1,6 @@
 import { decodeKeys } from "./input.js";
 import type { Session } from "./session.js";
+import { visibleWidth } from "./render.js";
 import type { Theme } from "./theme.js";
 
 export interface TerminalInput {
@@ -16,6 +17,11 @@ export interface TerminalInput {
 
 export interface TerminalOutput {
   write(text: string): unknown;
+  /** Size of the window; present on a real TTY only. */
+  readonly columns?: number;
+  readonly rows?: number;
+  on?(event: "resize", listener: () => void): unknown;
+  off?(event: "resize", listener: () => void): unknown;
 }
 
 export interface UiOptions {
@@ -28,11 +34,22 @@ const ENTER_SCREEN = "\x1b[?1049h\x1b[?25l";
 const LEAVE_SCREEN = "\x1b[?25h\x1b[?1049l";
 const CLEAR = "\x1b[H\x1b[2J";
 
+/** The screen, or a request for a bigger window when it would not fit and scroll away. */
+function fit(screen: string, columns: number | undefined, rows: number | undefined): string {
+  if (!columns || !rows) return screen;
+  const lines = screen.split("\n");
+  const width = Math.max(...lines.map(visibleWidth));
+  if (width <= columns && lines.length <= rows) return screen;
+  const need = `${Math.max(width, columns)}x${Math.max(lines.length, rows)}`;
+  return `This window is too small.\nIt is ${columns}x${rows},\nit needs ${need}.\nq quits.`;
+}
+
 /** Draws the session and feeds it keystrokes until the player quits (or input ends). */
 export function runUi(session: Session, { input, output, theme }: UiOptions): Promise<void> {
   return new Promise((resolve) => {
     const draw = (): void => {
-      output.write(`${CLEAR}${session.screen(theme).replace(/\n/g, "\r\n")}\r\n`);
+      const screen = fit(session.screen(theme, output.columns), output.columns, output.rows);
+      output.write(`${CLEAR}${screen.replace(/\n/g, "\r\n")}`);
     };
 
     let finished = false;
@@ -41,6 +58,7 @@ export function runUi(session: Session, { input, output, theme }: UiOptions): Pr
       finished = true;
       input.off("data", onData);
       input.off("end", finish);
+      output.off?.("resize", draw);
       input.setRawMode?.(false);
       input.pause();
       output.write(LEAVE_SCREEN);
@@ -61,6 +79,7 @@ export function runUi(session: Session, { input, output, theme }: UiOptions): Pr
     input.setRawMode?.(true);
     input.on("data", onData);
     input.on("end", finish);
+    output.on?.("resize", draw);
     input.resume();
     output.write(ENTER_SCREEN);
     draw();

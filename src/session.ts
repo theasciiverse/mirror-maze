@@ -124,7 +124,8 @@ export class Session {
     return "continue";
   }
 
-  screen(theme: Theme): string {
+  /** What to show in a window of `width` columns (any width when it is not known). */
+  screen(theme: Theme, width?: number): string {
     if (this.mode === "select") {
       return renderSelect(this.levels, this.progress, this.selected, theme, (l) => this.parFor(l));
     }
@@ -134,6 +135,7 @@ export class Session {
       total: this.levels.length,
       ...(par === null ? {} : { par }),
       message: this.message,
+      width,
     });
   }
 

@@ -74,6 +74,22 @@ export interface ScreenInfo {
   par?: number;
   /** One-off feedback, such as a hint or an error. */
   message?: string;
+  /** Columns of the window; text that is longer goes on in the next line. */
+  width?: number | undefined;
+}
+
+/** Columns a line takes on the screen, without its colour codes. */
+export const visibleWidth = (line: string): number => [...line.replace(/\x1b\[[0-9;]*m/g, "")].length;
+
+/** Breaks a text at `gap` into lines of at most `width` columns, each indented by two. */
+export function wrap(text: string, width: number | undefined, gap = " "): string[] {
+  const lines: string[] = [];
+  for (const part of text.split(gap)) {
+    const last = lines.at(-1);
+    if (last !== undefined && [...last, ...gap, ...part].length <= (width ?? Infinity)) lines[lines.length - 1] = last + gap + part;
+    else lines.push(`  ${part}`);
+  }
+  return lines;
 }
 
 export const CONTROLS =
@@ -83,6 +99,9 @@ export const CONTROLS =
 export function renderGame(game: Game, theme: Theme, info: ScreenInfo): string {
   const { level } = game;
   const lines: string[] = [];
+  const say = (style: Style, text: string, gap?: string): void => {
+    lines.push(...wrap(text, info.width, gap).map((line) => theme.paint(style, line)));
+  };
   lines.push(
     `${theme.paint("title", "MIRROR MAZE")}${theme.paint("dim", `  ·  level ${info.index + 1}/${info.total}  ·  `)}${level.name}`,
     "",
@@ -99,12 +118,13 @@ export function renderGame(game: Game, theme: Theme, info: ScreenInfo): string {
   if (game.solved) {
     const n = game.mirrorsUsed;
     const plural = n === 1 ? "mirror" : "mirrors";
-    lines.push(theme.paint("good", `  ★ Solved with ${n} ${plural}!  Press n for the next level.`));
+    say("good", `★ Solved with ${n} ${plural}!  Press n for the next level.`);
   } else if (level.hint !== "") {
-    lines.push(theme.paint("dim", `  ${level.hint}`));
+    say("dim", level.hint);
   }
-  if (info.message !== undefined && info.message !== "") lines.push(theme.paint("warn", `  ${info.message}`));
-  lines.push("", theme.paint("dim", `  ${CONTROLS}`));
+  if (info.message !== undefined && info.message !== "") say("warn", info.message);
+  lines.push("");
+  say("dim", CONTROLS, "   ");
   return lines.join("\n");
 }
 
