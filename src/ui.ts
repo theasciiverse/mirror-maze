@@ -1,4 +1,5 @@
 import { decodeKeys } from "./input.js";
+import type { SessionLog } from "./log.js";
 import type { Session } from "./session.js";
 import { visibleWidth } from "./render.js";
 import type { Theme } from "./theme.js";
@@ -28,6 +29,7 @@ export interface UiOptions {
   input: TerminalInput;
   output: TerminalOutput;
   theme: Theme;
+  log?: SessionLog | undefined;
 }
 
 const ENTER_SCREEN = "\x1b[?1049h\x1b[?25l";
@@ -45,7 +47,7 @@ function fit(screen: string, columns: number | undefined, rows: number | undefin
 }
 
 /** Draws the session and feeds it keystrokes until the player quits (or input ends). */
-export function runUi(session: Session, { input, output, theme }: UiOptions): Promise<void> {
+export function runUi(session: Session, { input, output, theme, log }: UiOptions): Promise<void> {
   return new Promise((resolve) => {
     const draw = (): void => {
       const screen = fit(session.screen(theme, output.columns), output.columns, output.rows);
@@ -62,15 +64,18 @@ export function runUi(session: Session, { input, output, theme }: UiOptions): Pr
       input.setRawMode?.(false);
       input.pause();
       output.write(LEAVE_SCREEN);
+      log?.event("quit");
       resolve();
     };
 
     const onData = (chunk: string): void => {
+      log?.key(chunk);
       for (const action of decodeKeys(chunk)) {
         if (session.handle(action) === "quit") {
           finish();
           return;
         }
+        log?.state(session);
       }
       draw();
     };
@@ -81,6 +86,8 @@ export function runUi(session: Session, { input, output, theme }: UiOptions): Pr
     input.on("end", finish);
     output.on?.("resize", draw);
     input.resume();
+    log?.event(`start window=${output.columns ?? 0}x${output.rows ?? 0} levels=${session.levels.length}`);
+    log?.state(session);
     output.write(ENTER_SCREEN);
     draw();
   });

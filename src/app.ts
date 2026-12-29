@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { SessionLog, type LogSink } from "./log.js";
 import { LevelError } from "./level.js";
 import { trace } from "./tracer.js";
 import { loadLevelFile, loadLevels, parOf, type LoadedLevel } from "./levels.js";
@@ -23,7 +24,7 @@ Options:
 
 Progress is saved in $XDG_STATE_HOME/mirror-maze, or ~/.local/state/mirror-maze
 (Windows: %LOCALAPPDATA%\\mirror-maze), or in the file $MIRROR_MAZE_SAVE names.
-NO_COLOR=1 turns colors off.
+NO_COLOR=1 turns colors off. LOG_LEVEL=info or debug logs to stderr.
 `;
 
 export interface Io {
@@ -34,6 +35,8 @@ export interface Io {
   isTTY: boolean;
   /** Overridable so tests can use their own campaign. */
   levels?: () => LoadedLevel[];
+  /** Takes the session log that LOG_LEVEL asks for. */
+  log?: LogSink;
 }
 
 interface Args {
@@ -192,7 +195,8 @@ export async function main(argv: readonly string[], io: Io): Promise<number> {
         }
       },
     });
-    await runUi(session, { input: io.stdin, output: io.stdout, theme: makeTheme(detectColor(io.env, io.isTTY)) });
+    const log = io.log && SessionLog.from(io.env, io.log);
+    await runUi(session, { input: io.stdin, output: io.stdout, theme: makeTheme(detectColor(io.env, io.isTTY)), log });
     return 0;
   } catch (err) {
     if (err instanceof UsageError) {
