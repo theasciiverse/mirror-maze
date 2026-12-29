@@ -57,8 +57,6 @@ jobs:
         include:
           - { target: x86_64-unknown-linux-musl, runner: ubuntu-24.04 }
           - { target: aarch64-unknown-linux-musl, runner: ubuntu-24.04-arm }
-          - { target: aarch64-apple-darwin, runner: macos-15, arch: arm64 }
-          - { target: x86_64-apple-darwin, runner: macos-15, arch: x86_64 }
           - { target: x86_64-pc-windows-gnu, runner: ubuntu-24.04, cross: x86_64-w64-mingw32 }
           - { target: aarch64-pc-windows-gnu, runner: ubuntu-24.04, cross: aarch64-w64-mingw32 }
     runs-on: ${{ matrix.runner }}
@@ -66,8 +64,6 @@ jobs:
     env:
       TARGET: ${{ matrix.target }}
       CROSS: ${{ matrix.cross }}
-      ARCH: ${{ matrix.arch }}
-      MACOSX_DEPLOYMENT_TARGET: "11.0"
       LLVM_MINGW: llvm-mingw-20261202-ucrt-ubuntu-22.04-x86_64
       LLVM_MINGW_SHA256: a6e2251b0e80035795726afe6b8f5be7c095826ff28434188ce18c4b82f0802b
     steps:
@@ -87,17 +83,6 @@ jobs:
             apk add --no-cache build-base &&
             make -j4 -f asciiverse/Makefile LDFLAGS="-static -s"'
           file out/mirror-maze | grep -E 'statically linked|static-pie linked'
-
-      - name: Build (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          touch build/mirror_maze.mjs
-          make -j4 -f asciiverse/Makefile CC=clang HOSTCC=clang \
-            CFLAGS="-O2 -arch $ARCH" LDFLAGS="-arch $ARCH"
-          strip out/mirror-maze
-          codesign --force --sign - out/mirror-maze
-          file out/mirror-maze | grep "$ARCH"
-          otool -L out/mirror-maze
 
       - name: Build (Windows)
         if: contains(matrix.target, 'windows')
@@ -120,17 +105,64 @@ jobs:
           $CROSS-objdump -p out/mirror-maze.exe | grep "DLL Name"
 
       - uses: actions/setup-python@v5
-        if: "!matrix.cross && matrix.arch != 'x86_64'"
+        if: "!matrix.cross"
         with:
           python-version: "3.12"
       - name: Play it
-        if: "!matrix.cross && matrix.arch != 'x86_64'"
+        if: "!matrix.cross"
         run: |
           python -m pip install --quiet pyte ptyprocess
           python asciiverse/play-check.py out/mirror-maze
 
       - name: Package
         run: asciiverse/package.sh "$TARGET"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: archive-${{ matrix.target }}
+          path: dist-av/*
+
+  # a job of its own, so that Windows is played without waiting for a Mac
+  macos:
+    needs: module
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: aarch64-apple-darwin, arch: arm64 }
+          - { target: x86_64-apple-darwin, arch: x86_64 }
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      ARCH: ${{ matrix.arch }}
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: module
+          path: build
+      - name: Build
+        run: |
+          touch build/mirror_maze.mjs
+          make -j4 -f asciiverse/Makefile CC=clang HOSTCC=clang \
+            CFLAGS="-O2 -arch $ARCH" LDFLAGS="-arch $ARCH"
+          strip out/mirror-maze
+          codesign --force --sign - out/mirror-maze
+          file out/mirror-maze | grep "$ARCH"
+          otool -L out/mirror-maze
+      - uses: actions/setup-python@v5
+        if: matrix.arch == 'arm64'
+        with:
+          python-version: "3.12"
+      - name: Play it
+        if: matrix.arch == 'arm64'
+        run: |
+          python -m pip install --quiet pyte ptyprocess
+          python asciiverse/play-check.py out/mirror-maze
+      - name: Package
+        run: asciiverse/package.sh ${{ matrix.target }}
       - uses: actions/upload-artifact@v4
         with:
           name: archive-${{ matrix.target }}
@@ -169,7 +201,7 @@ jobs:
           python asciiverse/play-check.py game/mirror-maze.exe
 
   release:
-    needs: [build, windows]
+    needs: [build, macos, windows]
     if: contains(inputs.tag || github.ref_name, '-av.')
     runs-on: ubuntu-24.04
     steps:
