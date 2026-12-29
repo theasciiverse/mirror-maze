@@ -108,6 +108,11 @@ function pick(levels: readonly LoadedLevel[], n: number): LoadedLevel {
   return found;
 }
 
+/** Where to go on: the first level without a solution yet, or the first one when there is none. */
+function firstUnsolved(levels: readonly LoadedLevel[], progress: Progress): number {
+  return Math.max(0, levels.findIndex((l) => progress.solved[l.id] === undefined));
+}
+
 function listLevels(levels: readonly LoadedLevel[], progress: Progress): string {
   const width = String(levels.length).length;
   return levels
@@ -169,7 +174,7 @@ export async function main(argv: readonly string[], io: Io): Promise<number> {
     if (args.solve !== undefined) return io.stdout.write(`${describeSolution(pick(levels, args.solve).level)}\n`), 0;
 
     if (!io.isTTY) throw new UsageError("an interactive terminal is required (try --list or --help)");
-    const start = args.level === undefined ? 0 : (pick(levels, args.level), args.level - 1);
+    const start = args.level === undefined ? firstUnsolved(levels, progress) : (pick(levels, args.level), args.level - 1);
     try {
       const backup = setAsideUnreadableSave(savePath);
       if (backup !== undefined) io.stderr.write(`mirror-maze: unreadable save kept as ${backup}, starting fresh\n`);
