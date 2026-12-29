@@ -1,0 +1,193 @@
+# Builds mirror-maze for the Asciiverse catalog: one archive per target, named
+# mirror-maze-<target>.tar.gz (Linux, macOS) or .zip (Windows), plus a
+# SHA256SUMS file, attached to a GitHub release (hub/catalog/SCHEMA.md,
+# release.source = "github").
+#
+# Tags look like v0.1.0+20261228-av.1: upstream's version, the day of its last
+# commit, then our packaging release. The game is one native program made by
+# asciiverse/Makefile: Node is only needed to build. Linux is static musl, made
+# in Alpine; Windows is cross-built with MinGW and played on Windows before the
+# release. To try the builds without a release:
+#   gh workflow run asciiverse-release.yml -f tag=asciiverse
+
+# Started from the asciiverse branch.
+
+name: asciiverse-release
+
+on:
+  push:
+    tags: ["*-av.*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "existing tag to build and release, or a branch to build only"
+        required: true
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+permissions:
+  contents: write
+
+jobs:
+  # the game and its levels as one module, the same for every target
+  module:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npx tsc --noEmit -p asciiverse/native/tsconfig.json
+      - run: npm test
+      - run: make -f asciiverse/Makefile bundle VERSION="${TAG#v}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: module
+          path: build/mirror_maze.mjs
+
+  build:
+    needs: module
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-musl, runner: ubuntu-24.04 }
+          - { target: aarch64-unknown-linux-musl, runner: ubuntu-24.04-arm }
+          - { target: aarch64-apple-darwin, runner: macos-15, arch: arm64 }
+          - { target: x86_64-apple-darwin, runner: macos-15, arch: x86_64 }
+          - { target: x86_64-pc-windows-gnu, runner: ubuntu-24.04, cross: x86_64-w64-mingw32 }
+          - { target: aarch64-pc-windows-gnu, runner: ubuntu-24.04, cross: aarch64-w64-mingw32 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env:
+      TARGET: ${{ matrix.target }}
+      CROSS: ${{ matrix.cross }}
+      ARCH: ${{ matrix.arch }}
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+      LLVM_MINGW: llvm-mingw-20261202-ucrt-ubuntu-22.04-x86_64
+      LLVM_MINGW_SHA256: a6e2251b0e80035795726afe6b8f5be7c095826ff28434188ce18c4b82f0802b
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: module
+          path: build
+
+      - name: Build (Linux)
+        if: contains(matrix.target, 'linux')
+        run: |
+          touch build/mirror_maze.mjs
+          docker run --rm -v "$PWD":/src -w /src alpine:3.22 sh -c '
+            apk add --no-cache build-base &&
+            make -j4 -f asciiverse/Makefile LDFLAGS="-static -s"'
+          file out/mirror-maze | grep -E 'statically linked|static-pie linked'
+
+      - name: Build (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          touch build/mirror_maze.mjs
+          make -j4 -f asciiverse/Makefile CC=clang HOSTCC=clang \
+            CFLAGS="-O2 -arch $ARCH" LDFLAGS="-arch $ARCH"
+          strip out/mirror-maze
+          codesign --force --sign - out/mirror-maze
+          file out/mirror-maze | grep "$ARCH"
+          otool -L out/mirror-maze
+
+      - name: Build (Windows)
+        if: contains(matrix.target, 'windows')
+        run: |
+          touch build/mirror_maze.mjs
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq zip
+          if [ "$CROSS" = x86_64-w64-mingw32 ]; then
+            sudo apt-get install -y -qq gcc-mingw-w64-x86-64
+          else
+            curl -fsSL -o "$RUNNER_TEMP/llvm-mingw.tar.xz" \
+              "https://github.com/mstorsjo/llvm-mingw/releases/download/20261202/$LLVM_MINGW.tar.xz"
+            echo "$LLVM_MINGW_SHA256  $RUNNER_TEMP/llvm-mingw.tar.xz" | sha256sum -c
+            tar -xJf "$RUNNER_TEMP/llvm-mingw.tar.xz" -C "$RUNNER_TEMP"
+            export PATH="$RUNNER_TEMP/$LLVM_MINGW/bin:$PATH"
+          fi
+          make -j4 -f asciiverse/Makefile CC=$CROSS-gcc HOSTCC=gcc WINDRES=$CROSS-windres \
+            EXE=.exe LDFLAGS="-static -s"
+          file out/mirror-maze.exe
+          $CROSS-objdump -p out/mirror-maze.exe | grep "DLL Name"
+
+      - uses: actions/setup-python@v5
+        if: "!matrix.cross && matrix.arch != 'x86_64'"
+        with:
+          python-version: "3.12"
+      - name: Play it
+        if: "!matrix.cross && matrix.arch != 'x86_64'"
+        run: |
+          python -m pip install --quiet pyte ptyprocess
+          python asciiverse/play-check.py out/mirror-maze
+
+      - name: Package
+        run: asciiverse/package.sh "$TARGET"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: archive-${{ matrix.target }}
+          path: dist-av/*
+
+  windows:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-pc-windows-gnu, runner: windows-2025 }
+          - { target: aarch64-pc-windows-gnu, runner: windows-11-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: archive-${{ matrix.target }}
+          path: dist-av
+      - name: Play it
+        env:
+          PYTHONUTF8: "1"
+        run: |
+          python -m pip install --quiet pyte pywinpty
+          7z x -ogame "dist-av/mirror-maze-${{ matrix.target }}.zip" >/dev/null
+          python asciiverse/play-check.py game/mirror-maze.exe
+
+  release:
+    needs: [build, windows]
+    if: contains(inputs.tag || github.ref_name, '-av.')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist-av
+          pattern: archive-*
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist-av
+        run: sha256sum * > SHA256SUMS && cat SHA256SUMS
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create "$TAG" -R "$GITHUB_REPOSITORY" --title "mirror-maze $TAG" \
+                 --notes "mirror-maze by Lazy Ants (github.com/lazy-ants/mirror-maze), built for the Asciiverse catalog for Linux, macOS and Windows. MIT. Changes: see PATCHES.md."
+          gh release upload "$TAG" dist-av/* -R "$GITHUB_REPOSITORY" --clobber
