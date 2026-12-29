@@ -1,0 +1,2 @@
+/* UTF-8 for file names and the environment, so a home folder in any script works */
+1 24 "windows.manifest"

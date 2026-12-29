@@ -12,10 +12,10 @@ export interface LoadedLevel {
 }
 
 /** The `levels/` folder next to `src/` (and next to `dist/` once built). */
-export const LEVEL_DIR = fileURLToPath(new URL("../levels/", import.meta.url));
+export const levelDir = (): string => fileURLToPath(new URL("../levels/", import.meta.url));
 
 /** Loads every `NN-name.txt` in `dir`, ordered by file name. */
-export function loadLevels(dir: string = LEVEL_DIR): LoadedLevel[] {
+export function loadLevels(dir: string = levelDir()): LoadedLevel[] {
   const files = readdirSync(dir).filter((f) => f.endsWith(".txt")).sort();
   return files.map((file) => {
     try {

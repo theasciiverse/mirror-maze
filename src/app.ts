@@ -35,6 +35,8 @@ export interface Io {
   isTTY: boolean;
   /** Overridable so tests can use their own campaign. */
   levels?: () => LoadedLevel[];
+  /** Set where there is no package.json to read it from. */
+  version?: string;
   /** Takes the session log that LOG_LEVEL asks for. */
   log?: LogSink;
 }
@@ -154,7 +156,7 @@ export async function main(argv: readonly string[], io: Io): Promise<number> {
   try {
     const args = parseArgs(argv);
     if (args.help) return io.stdout.write(HELP), 0;
-    if (args.version) return io.stdout.write(`${packageVersion()}\n`), 0;
+    if (args.version) return io.stdout.write(`${io.version ?? packageVersion()}\n`), 0;
 
     if (args.file !== undefined && (args.list || args.level !== undefined || args.solve !== undefined)) {
       throw new UsageError("--file cannot be combined with --list, --level or --solve");
