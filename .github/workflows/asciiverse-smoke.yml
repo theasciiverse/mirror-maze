@@ -1,8 +1,7 @@
-# Installs a release through av and starts it on the six machines hub's smoke
-# test uses and plays all its levels, before the title is in the public catalog. Afterwards hub's own
-# smoke workflow does this. By hand: -f tag=v0.1.0+20261228-av.1
-
-# Started from the asciiverse branch.
+# Installs a release through av, starts it on the six machines hub's smoke test
+# uses and solves all levels there, before the title is in the public catalog.
+# Afterwards hub's own smoke workflow does the first part.
+# By hand: -f tag=v0.1.0+20261228-av.1
 
 name: asciiverse-smoke
 
